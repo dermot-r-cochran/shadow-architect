@@ -13,7 +13,7 @@ import os
 from typing import Any
 
 from shadow_architect.azure.client import AzureClientError
-from shadow_architect.core.models import Severity
+from shadow_architect.core.models import Finding, Severity
 from shadow_architect.core.reporter import TestReport
 
 
@@ -74,11 +74,21 @@ class DevOpsClient:
     def create_work_items_for_findings(
         self, report: TestReport
     ) -> list[dict[str, Any]]:
-        """Create Azure DevOps work items (Bugs) for HIGH/CRITICAL findings.
+        """Create one Azure DevOps Bug per HIGH or CRITICAL finding.
+
+        Every finding counts, whichever part of the run raised it: the
+        validator's first, then the analyzer's and the evaluators', in the
+        order ``run --fail-on`` reads them. Only the validator's were once
+        filed, so an unparseable test file (R4, HIGH) raised no Bug.
 
         Returns a list of created work item metadata dicts.
         """
-        if report.validation is None:
+        findings: list[Finding] = []
+        if report.validation is not None:
+            findings.extend(report.validation.findings)
+        if report.analysis is not None:
+            findings.extend(report.analysis.findings)
+        if not findings:
             return []
 
         work_item_client = self._client.get_client(
@@ -86,7 +96,7 @@ class DevOpsClient:
             "work_item_tracking_client.WorkItemTrackingClient"
         )
         created: list[dict[str, Any]] = []
-        for finding in report.validation.findings:
+        for finding in findings:
             if finding.severity not in (Severity.CRITICAL, Severity.HIGH):
                 continue
             patch = [

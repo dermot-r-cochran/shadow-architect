@@ -19,7 +19,7 @@ automatically* can be dead for an unknown length of time while looking, from
 the file listing, comprehensively tested. Which makes the top item under
 Known gaps the whole point.
 
-## The suite (`tests/`, pytest — 186 tests across 11 files)
+## The suite (`tests/`, pytest — 191 tests across 11 files)
 
 The tool's own vocabulary is boundary enforcement, and the suite maps onto
 its components:
@@ -165,9 +165,17 @@ README cites is renamed or removed, update the row in the same change.
   priority 1, and none for MEDIUM, LOW or INFO) and
   `test_work_items_are_bugs_in_the_configured_project` (the type asked for
   is Bug, in the client's project).
-- **Open, not yet decided:** work items are raised for the validator's
-  findings only. A finding raised by the analyzer or an evaluator alone gets
-  none, so an unparseable test file (R4 in `docs/BOUNDARIES.md`,
-  `syntax-error-*`, HIGH) is a red line with no Bug. The three tests above
-  use reports with no HIGH analyzer finding, so they hold whichever way this
-  is decided.
+- **Decided and closed 2026-11-29:** work items were raised for the
+  validator's findings only, so a finding raised by the analyzer or an
+  evaluator alone got none, and an unparseable test file (R4 in
+  `docs/BOUNDARIES.md`, `syntax-error-*`, HIGH) was a red line with no Bug.
+  Dermot ruled that every HIGH or CRITICAL finding becomes a Bug, whichever
+  part of the run raised it, and `DevOpsClient.create_work_items_for_findings`
+  now files the validator's, then the analyzer's and the evaluators', in the
+  order `run --fail-on` reads them. Four tests in `TestDevOpsClient` show it:
+  `test_one_bug_per_high_or_critical_finding_from_every_source`,
+  `test_analysis_findings_become_bugs_when_the_validator_raised_none` (with
+  the validator silent and with no validation at all),
+  `test_unparseable_test_file_becomes_a_bug` (R4 from a real analyzer run)
+  and `test_adversarial_evaluator_gap_becomes_a_bug` (the adversarial
+  evaluator's HIGH gap on an AI product).
