@@ -141,18 +141,44 @@ def _finding(title: str, severity: Severity) -> Finding:
 
 
 def _report_with(findings: list[Finding]) -> TestReport:
-    """A report whose validator raised exactly *findings*.
-
-    It carries no analysis, so the tests that use it say nothing on whether a
-    finding raised by the analyzer or an evaluator alone should become a work
-    item too: today it does not, and that is not yet decided.
-    """
+    """A report whose validator raised exactly *findings*, with no analysis."""
     return TestReport(
         suite_name="DevOps Suite",
         product="Demo Service",
         use_case="API",
         validation=ValidationResult(passed=False, score=0.0, findings=findings),
     )
+
+
+def _report_with_analysis(
+    validator: list[Finding] | None, analysis: list[Finding] | None
+) -> TestReport:
+    """A report whose validator raised *validator* and whose analysis (the
+    analyzer's and the evaluators' findings, as ``run`` merges them) holds
+    *analysis*; ``None`` means no validation, or no analysis, at all."""
+    from shadow_architect.core.analyzer import StrategyAnalysis
+
+    suite = TestSuite(name="DevOps Suite", product="Demo Service", use_case="API")
+    return TestReport(
+        suite_name="DevOps Suite",
+        product="Demo Service",
+        use_case="API",
+        analysis=None if analysis is None else StrategyAnalysis(suite=suite, findings=analysis),
+        validation=(
+            None
+            if validator is None
+            else ValidationResult(passed=False, score=0.0, findings=validator)
+        ),
+    )
+
+
+def _bug(finding: Finding) -> dict:
+    """The fields of the Bug a HIGH or CRITICAL *finding* should become."""
+    return {
+        "System.Title": f"[shadow-architect] {finding.title}",
+        "System.Description": finding.description,
+        "Microsoft.VSTS.Common.Priority": 1 if finding.severity is Severity.CRITICAL else 2,
+    }
 
 
 @pytest.fixture()
@@ -245,6 +271,118 @@ class TestDevOpsClient:
         assert [(call["type"], call["project"]) for call in work_item_calls] == [
             ("Bug", "Guardrails")
         ]
+
+    def test_one_bug_per_high_or_critical_finding_from_every_source(self, devops_client):
+        report = _report_with_analysis(
+            validator=[
+                _finding("Validator high", Severity.HIGH),
+                _finding("Validator low", Severity.LOW),
+            ],
+            analysis=[
+                _finding("Analyzer critical", Severity.CRITICAL),
+                _finding("Analyzer medium", Severity.MEDIUM),
+                _finding("Evaluator high", Severity.HIGH),
+                _finding("Evaluator info", Severity.INFO),
+            ],
+        )
+
+        items = devops_client.create_work_items_for_findings(report)
+
+        # The validator's first, then the analysis's, in the order
+        # ``run --fail-on`` reads them; none below HIGH from either.
+        assert [item["fields"] for item in items] == [
+            {
+                "System.Title": "[shadow-architect] Validator high",
+                "System.Description": "Validator high, described.",
+                "Microsoft.VSTS.Common.Priority": 2,
+            },
+            {
+                "System.Title": "[shadow-architect] Analyzer critical",
+                "System.Description": "Analyzer critical, described.",
+                "Microsoft.VSTS.Common.Priority": 1,
+            },
+            {
+                "System.Title": "[shadow-architect] Evaluator high",
+                "System.Description": "Evaluator high, described.",
+                "Microsoft.VSTS.Common.Priority": 2,
+            },
+        ]
+
+    @pytest.mark.parametrize("validator", [[], None], ids=["validator-silent", "no-validation"])
+    def test_analysis_findings_become_bugs_when_the_validator_raised_none(
+        self, devops_client, validator
+    ):
+        critical = _finding("Analyzer critical", Severity.CRITICAL)
+        report = _report_with_analysis(validator=validator, analysis=[critical])
+
+        items = devops_client.create_work_items_for_findings(report)
+
+        assert [item["fields"] for item in items] == [_bug(critical)]
+
+    def test_unparseable_test_file_becomes_a_bug(self, devops_client, tmp_path):
+        # R4 in docs/BOUNDARIES.md: a red line the analyzer raises (HIGH) and
+        # the validator does not. It once raised no Bug.
+        from shadow_architect.core.analyzer import TestStrategyAnalyzer
+        from shadow_architect.core.validator import TestValidator
+
+        f = tmp_path / "test_broken.py"
+        f.write_text("def test_broken(:\n    assert True\n")
+        suite = TestSuite(
+            name="DevOps Suite", product="Demo Service", use_case="API", test_files=[str(f)]
+        )
+        analysis = TestStrategyAnalyzer().analyze(suite)
+        validation = TestValidator().validate(analysis)
+        (syntax,) = [x for x in analysis.findings if x.id == "syntax-error-test_broken.py"]
+        assert syntax.severity is Severity.HIGH
+        assert syntax not in validation.findings
+        report = TestReport(
+            suite_name="DevOps Suite",
+            product="Demo Service",
+            use_case="API",
+            analysis=analysis,
+            validation=validation,
+        )
+
+        items = devops_client.create_work_items_for_findings(report)
+
+        assert _bug(syntax) in [item["fields"] for item in items]
+        assert len(items) == len(
+            [
+                x
+                for x in [*validation.findings, *analysis.findings]
+                if x.severity in (Severity.HIGH, Severity.CRITICAL)
+            ]
+        )
+
+    def test_adversarial_evaluator_gap_becomes_a_bug(self, devops_client, tmp_path):
+        # An AI product with no adversarial tests: the adversarial evaluator
+        # raises a HIGH finding, which ``run`` merges into the analysis.
+        from shadow_architect.core.analyzer import TestStrategyAnalyzer
+        from shadow_architect.core.validator import TestValidator
+        from shadow_architect.evaluators.adversarial import AdversarialEvaluator
+
+        f = tmp_path / "test_chat.py"
+        f.write_text("def test_reply():\n    assert True\n")
+        suite = TestSuite(
+            name="DevOps Suite", product="LLM chatbot", use_case="Chat", test_files=[str(f)]
+        )
+        analysis = TestStrategyAnalyzer().analyze(suite)
+        gaps = AdversarialEvaluator().evaluate(suite).findings
+        (gap,) = [x for x in gaps if x.id == "adversarial-gaps"]
+        assert gap.severity is Severity.HIGH
+        analysis.findings.extend(gaps)
+        validation = TestValidator().validate(analysis)
+        report = TestReport(
+            suite_name="DevOps Suite",
+            product="LLM chatbot",
+            use_case="Chat",
+            analysis=analysis,
+            validation=validation,
+        )
+
+        items = devops_client.create_work_items_for_findings(report)
+
+        assert _bug(gap) in [item["fields"] for item in items]
 
     def test_no_work_items_when_no_validation(self, devops_client):
         report = TestReport(suite_name="X", product="Y", use_case="Z")

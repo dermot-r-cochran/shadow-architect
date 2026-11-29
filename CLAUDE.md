@@ -47,7 +47,7 @@ The tool's identity is settled in the docs, and changes should stay inside it:
 
 ## Which model does which work
 
-Dermot's direction, 2026-10-11: the account-wide split recorded in `star-rangers`' `CLAUDE.md`, applied here. Opus is the default. Fable is kept for narrative prose and image prompts and has no work in this repository.
+Dermot's direction, 2026-10-11: the account-wide split recorded in `star-rangers`' `CLAUDE.md`, applied here. Opus is the default. Fable is kept for narrative prose and image prompts; its one work here is a whole-repo read when the board rotation sends it, and Opus reviews what it reports before anything lands (Dermot, 2026-11-29).
 
 - **Haiku: reading and trivial fixes.** Read-only searches, summarising a failing CI log, `check_docs.py` drift, and simple `ruff` fixes. The parse gate, coverage gate, `ruff`, `mypy` and the doc check catch its mistakes.
 - **Sonnet: code and tests.** Logic changes and new tests, including tests that raise the coverage ratchet. A test that merely passes is not necessarily one that checks the right thing, which is why this is not Haiku's. A new evaluator still lands with tests for both verdicts and a malformed-input case.
